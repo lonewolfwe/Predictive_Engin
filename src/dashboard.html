@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MG-PRE: Command & Control</title>
+    <!-- Chart.js for graphs -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --bg-color: #0E1117;
+            --card-bg: #262730;
+            --text-color: #FAFAFA;
+            --accent-red: #FF4B4B;
+            --accent-green: #00CC96;
+            --accent-yellow: #FFA15A;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding-bottom: 20px;
+            border-bottom: 1px solid #4F4F4F;
+        }
+        h1, h2, h3 { margin: 0; }
+        .grid {
+            display: grid;
+            grid-template-columns: 250px 1fr;
+            gap: 20px;
+            flex-grow: 1;
+            margin-top: 20px;
+        }
+        .sidebar {
+            background-color: var(--card-bg);
+            padding: 20px;
+            border-radius: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .main {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        .metrics-row {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 20px;
+        }
+        .card {
+            background-color: var(--card-bg);
+            padding: 20px;
+            border-radius: 10px;
+            border: 1px solid #4F4F4F;
+        }
+        .metric-value {
+            font-size: 2em;
+            font-weight: bold;
+        }
+        .metric-label {
+            color: #AAA;
+            font-size: 0.9em;
+        }
+        button {
+            padding: 10px;
+            background-color: #4F4F4F;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 1em;
+        }
+        button.primary { background-color: var(--accent-red); }
+        button:hover { opacity: 0.8; }
+        
+        #map-container {
+            position: relative;
+            height: 300px;
+            background-color: #1E1E1E;
+            border-radius: 10px;
+            overflow: hidden;
+            border: 1px solid #4F4F4F;
+        }
+        .map-dot {
+            position: absolute;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            transition: all 0.5s ease;
+            box-shadow: 0 0 10px rgba(0,0,0,0.5);
+        }
+        .alert-box {
+            background-color: rgba(255, 75, 75, 0.2);
+            border: 1px solid var(--accent-red);
+            color: #FFCDD2;
+            padding: 15px;
+            border-radius: 5px;
+            margin-top: 10px;
+            display: none;
+        }
+        input[type=range] { width: 100%; }
+        
+        .chart-container { height: 250px; }
+    </style>
+</head>
+<body>
+
+<header>
+    <div>
+        <h1>🛡️ MG-PRE: Command & Control</h1>
+        <small>Mass Gathering Predictive Risk Engine</small>
+    </div>
+    <div id="status-indicator">PAUSED</div>
+</header>
+
+<div class="grid">
+    <!-- Sidebar Controls -->
+    <div class="sidebar">
+        <h3>Simulation Controls</h3>
+        <button id="btn-start" class="primary">Start / Resume</button>
+        <button id="btn-pause">Pause</button>
+        
+        <label>Time Dilation (Speed): <span id="speed-val">1x</span></label>
+        <input type="range" id="speed-slider" min="1" max="10" value="1" step="1">
+        
+        <hr style="width: 100%; border-color: #4F4F4F;">
+        <div id="active-alerts-list" style="font-size: 0.9em;"></div>
+    </div>
+
+    <!-- Main Content -->
+    <div class="main">
+        <!-- Top Metrics -->
+        <div class="metrics-row">
+            <div class="card">
+                <div class="metric-label">Total Pilgrims</div>
+                <div class="metric-value" id="val-pop">0</div>
+            </div>
+            <div class="card">
+                <div class="metric-label">Active Red Alerts</div>
+                <div class="metric-value" id="val-alerts" style="color: var(--accent-red);">0</div>
+            </div>
+            <div class="card">
+                <div class="metric-label">Max Density Sector</div>
+                <div class="metric-value" id="val-density-name">-</div>
+                <div style="font-size: 0.8em; color: #AAA;"><span id="val-density-num">0</span> p/m²</div>
+            </div>
+        </div>
+
+        <!-- Charts & Map -->
+        <div class="metrics-row" style="grid-template-columns: 2fr 1fr;">
+            <div class="card chart-container">
+                <canvas id="riskChart"></canvas>
+            </div>
+            <div class="card" id="map-container">
+                <!-- Simple Relative Map Visualization -->
+                <!-- Center around Nashik approx logs -->
+                <div id="map-layer" style="width: 100%; height: 100%; position: relative;">
+                    <!-- Sectors will be injected here -->
+                </div>
+                <div style="position: absolute; bottom: 5px; right: 5px; font-size: 0.7em; color: #777;">Simulated Map View</div>
+            </div>
+        </div>
+        
+        <div class="alert-box" id="intervention-box">
+            <strong>🚨 INTERVENTION REQUIRED:</strong> <span id="intervention-text"></span>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- State ---
+    const API_URL = "/api";
+    let chartInstance = null;
+
+    // --- Init Chart ---
+    const ctx = document.getElementById('riskChart').getContext('2d');
+    chartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: [],
+            datasets: [{
+                label: 'Risk Score (0-100)',
+                data: [],
+                backgroundColor: '#FF4B4B',
+                borderRadius: 5
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: { beginAtZero: true, max: 100, grid: { color: '#4F4F4F' } },
+                x: { grid: { display: false } }
+            },
+            plugins: { legend: { display: false } }
+        }
+    });
+
+    // --- Controls ---
+    document.getElementById('btn-start').onclick = () => sendControl('start');
+    document.getElementById('btn-pause').onclick = () => sendControl('pause');
+    document.getElementById('speed-slider').oninput = (e) => {
+        document.getElementById('speed-val').innerText = e.target.value + 'x';
+        sendControl('speed', e.target.value);
+    };
+
+    function sendControl(action, value=null) {
+        fetch(API_URL + '/control', {
+            method: 'POST',
+            body: JSON.stringify({ action, value })
+        });
+    }
+
+    // --- Data Fetch Loop ---
+    async function updateDashboard() {
+        try {
+            const res = await fetch(API_URL + '/status');
+            const data = await res.json();
+            
+            // 1. Update Status
+            document.getElementById('status-indicator').innerText = data.running ? "RUNNING (Tick " + data.tick + ")" : "PAUSED";
+            
+            // 2. Update Metrics
+            document.getElementById('val-pop').innerText = data.metrics.total_pop.toLocaleString();
+            document.getElementById('val-alerts').innerText = data.metrics.active_alerts;
+            document.getElementById('val-density-name').innerText = data.metrics.max_density_sector;
+            document.getElementById('val-density-num').innerText = parseFloat(data.metrics.max_density_val).toFixed(2);
+
+            // 3. Update Chart
+            chartInstance.data.labels = data.sectors.map(s => s.name);
+            chartInstance.data.datasets[0].data = data.sectors.map(s => s.risk);
+            // Color code bars
+            chartInstance.data.datasets[0].backgroundColor = data.sectors.map(s => s.risk > 70 ? '#FF4B4B' : (s.risk > 40 ? '#FFA15A' : '#00CC96'));
+            chartInstance.update();
+
+            // 4. Update Map (Simple Projection)
+            // Nashik Coords approx bounds: Lat 19.99-20.01, Lon 73.79-73.80
+            // We map these to % of container
+            const minLat = 19.99; const maxLat = 20.01;
+            const minLon = 73.79; const maxLon = 73.81;
+            
+            const mapLayer = document.getElementById('map-layer');
+            mapLayer.innerHTML = ''; // Clear
+            
+            data.sectors.forEach(s => {
+                const dot = document.createElement('div');
+                dot.className = 'map-dot';
+                
+                // Normalize coords to 0-100%
+                const yPct = 100 - ((s.lat - minLat) / (maxLat - minLat)) * 100;
+                const xPct = ((s.lon - minLon) / (maxLon - minLon)) * 100;
+                
+                dot.style.top = yPct + '%';
+                dot.style.left = xPct + '%';
+                
+                // Color and Size based on Risk
+                let color = '#00CC96';
+                if(s.risk > 40) color = '#FFA15A';
+                if(s.risk > 70) color = '#FF4B4B';
+                
+                dot.style.backgroundColor = color;
+                // Scale size slightly with risk
+                const size = 15 + (s.risk / 5); 
+                dot.style.width = size + 'px';
+                dot.style.height = size + 'px';
+                dot.title = `${s.name}: Risk ${s.risk.toFixed(1)}`;
+                
+                mapLayer.appendChild(dot);
+            });
+
+            // 5. Interventions
+            const box = document.getElementById('intervention-box');
+            if (data.interventions && data.interventions.length > 0) {
+                box.style.display = 'block';
+                document.getElementById('intervention-text').innerText = data.interventions.join(" | ");
+            } else {
+                box.style.display = 'none';
+            }
+
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    // Update every 1s
+    setInterval(updateDashboard, 1000);
+
+</script>
+
+</body>
+</html>
